@@ -12,7 +12,7 @@ APK 28 KB，零第三方依赖。
 - 不用 Jetpack Compose / Material / Glide / OkHttp / Retrofit
 - 全部是 `android.app.Activity` + 传统 XML 布局 + 系统 View
 - 网络只用 `java.net.ServerSocket` / `Socket`
-- minSdk 30（Android 11），targetSdk 35
+- minSdk 30（Android 11），targetSdk 34
 
 ## 功能
 
