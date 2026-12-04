@@ -101,6 +101,10 @@ v1.0 只有单文件收发，20.5 KB；v1.1 加了媒体/文本/剪贴板，文�
 签名用的是 `debug.keystore`（首次运行 `build.sh` 自动生成），
 正式分发请换自己的 keystore。
 
+## License
+
+MIT
+
 ## 已知限制
 
 - 接收时需要 App 在前台（页面保持常亮，已设 `keepScreenOn`）。
