@@ -1,0 +1,6 @@
+build_manual/
+*.keystore
+*.apk
+.gradle/
+local.properties
+icon_*.png
