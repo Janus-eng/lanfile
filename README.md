@@ -20,8 +20,8 @@ APK 28 KB，零第三方依赖。
 |---|---|
 | 显示本机 IP | `NetworkInterface` 枚举，优先 192.168 网段 |
 | 文件 / 媒体 | `ACTION_OPEN_DOCUMENT`，支持多选；媒体用 `EXTRA_MIME_TYPES` 过滤图片/视频/音频 |
-| 文本 | `AlertDialog` 里输一段文字，拼成 `.txt` 条目 |
-| 剪贴板 | 读 `ClipboardManager` 当前内容，拼成 `.txt` 条目 |
+| 文本 | `AlertDialog` 里输一段文字，作为文本条目发出 |
+| 剪贴板 | 读 `ClipboardManager` 当前内容，作为文本条目发出 |
 | 发送 | TCP 连对方 IP:端口，一次可发多个条目 |
 | 接收 | `ServerSocket` 监听，逐个条目存到系统 Download 目录 |
 
@@ -55,7 +55,7 @@ int32   条目数 n
 
 - 无 AndroidX、无任何 AAR 依赖，DEX 里只有本项目和一个类
 - release 开 R8（`minifyEnabled` + `shrinkResources`）
-- 资源只有一个 layout，无图标文件
+- 资源只有一个 layout 和一张 144px 的图标
 
 ## 构建
 
