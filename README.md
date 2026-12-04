@@ -1,6 +1,10 @@
-# 局域网传文件（LANFile）
+# 对传（LANFile）
 
-极简 Android 局域网文件互传。一个页面：看本机 IP、启动接收、选文件发给对方。
+极简 Android 局域网互传。一个页面：看本机 IP、启动接收、选内容发给对方。
+
+APK 28 KB，零第三方依赖。
+
+下载：<https://github.com/Janus-eng/lanfile/releases/latest>
 
 ## 约束
 
@@ -89,7 +93,7 @@ int32   条目数 n
 
 ```
 classes.dex        24 KB 左右
-final.apk          24.5 KB   ← 含签名，可直装（v1.2，文本可直接显示和复制）
+final.apk          28.4 KB   ← 含签名和图标，可直装（v1.3）
 ```
 
 v1.0 只有单文件收发，20.5 KB；v1.1 加了媒体/文本/剪贴板，文本落地成 txt。
