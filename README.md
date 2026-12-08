@@ -1,8 +1,10 @@
-# 对传（LANFile）
+# 对传 duichuan
 
-极简 Android 局域网互传。一个页面：看本机 IP、启动接收、选内容发给对方。
+对传（duichuan）是一个 **28 KB** 的 Android 局域网互传 App，Kotlin 原生开发，零第三方依赖。
+一个页面：看本机 IP、启动接收、选内容发给对方，支持文件 / 媒体 / 文本 / 剪贴板。
 
-APK 28 KB，零第三方依赖。
+它不是 LocalSend，也不是任何现有项目的分支——协议、界面、构建脚本都是单独写的，
+整个 APK 比一张缩略图还小。
 
 下载：<https://github.com/Janus-eng/lanfile/releases/latest>
 
