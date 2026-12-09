@@ -15,6 +15,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -48,6 +49,8 @@ class MainActivity : Activity() {
     private lateinit var tvFile: TextView
     private lateinit var btnSend: Button
     private lateinit var tvLog: TextView
+    private lateinit var pbProgress: ProgressBar
+    private lateinit var tvProgress: TextView
     private lateinit var scroll: ScrollView
 
     private var server: ServerSocket? = null
@@ -74,6 +77,8 @@ class MainActivity : Activity() {
         tvFile = findViewById(R.id.tvFile)
         btnSend = findViewById(R.id.btnSend)
         tvLog = findViewById(R.id.tvLog)
+        pbProgress = findViewById(R.id.pbProgress)
+        tvProgress = findViewById(R.id.tvProgress)
         scroll = findViewById(R.id.scroll)
 
         refreshIp()
@@ -357,6 +362,9 @@ class MainActivity : Activity() {
         cv.put(MediaStore.Downloads.IS_PENDING, 1)
         val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
             ?: throw Exception("无法在 Download 建文件")
+        val t0 = System.currentTimeMillis()
+        var written = 0L
+        var tick = 0L
         try {
             val os = contentResolver.openOutputStream(uri) ?: throw Exception("无法写入")
             os.use { out ->
@@ -369,12 +377,19 @@ class MainActivity : Activity() {
                     if (n < 0) break
                     bos.write(buf, 0, n)
                     left -= n
+                    written += n
+                    val now = System.currentTimeMillis()
+                    if (now - tick > 150) {
+                        tick = now
+                        showProgress(written, total, t0)
+                    }
                 }
                 bos.flush()
             }
             val done = ContentValues()
             done.put(MediaStore.Downloads.IS_PENDING, 0)
             contentResolver.update(uri, done, null, null)
+            hideProgress()
             log("已保存 Download/" + name + "  " + fmt(total))
         } catch (e: Exception) {
             try {
@@ -415,6 +430,11 @@ class MainActivity : Activity() {
                     out.writeInt(MAGIC)
                     out.writeInt(queue.size)
                     val buf = ByteArray(65536)
+                    var totalBytes = 0L
+                    for (x in queue) totalBytes += x.size
+                    val t0 = System.currentTimeMillis()
+                    var sentAll = 0L
+                    var tick = 0L
                     for (item in queue) {
                         out.writeByte(item.kind)
                         val nb = item.name.toByteArray(Charsets.UTF_8)
@@ -423,19 +443,25 @@ class MainActivity : Activity() {
                         out.writeLong(item.size)
                         val ins = item.opener()
                         if (ins == null) throw Exception("打不开 " + item.name)
+                        var sent = 0L
                         ins.use { input ->
-                            var sent = 0L
                             while (true) {
                                 val n = input.read(buf)
                                 if (n < 0) break
                                 out.write(buf, 0, n)
                                 sent += n
+                                val now = System.currentTimeMillis()
+                                if (now - tick > 150) {
+                                    tick = now
+                                    showProgress(sentAll + sent, totalBytes, t0)
+                                }
                             }
                             if (sent != item.size) {
                                 throw Exception(item.name + " 大小不符")
                             }
                         }
                         out.flush()
+                        sentAll += sent
                         log("已发 " + item.name + "  " + fmt(item.size))
                     }
                     out.flush()
@@ -445,6 +471,7 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 log("发送失败：" + e.message)
             } finally {
+                hideProgress()
                 ui {
                     btnSend.isEnabled = true
                     if (ok) {
@@ -519,6 +546,24 @@ class MainActivity : Activity() {
             "zip" -> "application/zip"
             "apk" -> "application/vnd.android.package-archive"
             else -> "application/octet-stream"
+        }
+    }
+
+    private fun showProgress(done: Long, total: Long, started: Long) {
+        val dt = (System.currentTimeMillis() - started).coerceAtLeast(1L)
+        val speed = done * 1000L / dt
+        ui {
+            pbProgress.visibility = View.VISIBLE
+            tvProgress.visibility = View.VISIBLE
+            pbProgress.progress = if (total > 0) ((done * 1000L) / total).toInt().coerceIn(0, 1000) else 0
+            tvProgress.text = fmt(done) + " / " + fmt(total) + "   " + fmt(speed) + "/s"
+        }
+    }
+
+    private fun hideProgress() {
+        ui {
+            pbProgress.visibility = View.GONE
+            tvProgress.visibility = View.GONE
         }
     }
 
