@@ -9,6 +9,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.os.Build
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.view.Gravity
@@ -19,6 +20,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.webkit.MimeTypeMap
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
@@ -56,7 +58,13 @@ class MainActivity : Activity() {
     private var server: ServerSocket? = null
     private val queue = ArrayList<OutItem>()
 
-    private class OutItem(val kind: Int, val name: String, val size: Long, val opener: () -> InputStream?)
+    private class OutItem(
+        val kind: Int,
+        val name: String,
+        val size: Long,
+        val opener: () -> InputStream?,
+        val uri: Uri? = null
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -87,7 +95,7 @@ class MainActivity : Activity() {
             if (server == null) startServer() else stopServer()
         }
         btnPick.setOnClickListener { pick(REQ_PICK, null) }
-        btnMedia.setOnClickListener { pick(REQ_MEDIA, arrayOf("image/*", "video/*", "audio/*")) }
+        btnMedia.setOnClickListener { chooseMedia() }
         btnText.setOnClickListener { showTextDialog() }
         btnClip.setOnClickListener { addClipboard() }
         btnSend.setOnClickListener { sendAll() }
@@ -152,12 +160,7 @@ class MainActivity : Activity() {
     private fun addUri(u: Uri) {
         val name = queryName(u)
         val size = querySize(u)
-        if (size < 0) {
-            log("跳过 " + name + "：读不到文件大小")
-            toast("读不到 " + name + " 的大小")
-            return
-        }
-        queue.add(OutItem(0, name, size) { contentResolver.openInputStream(u) })
+        queue.add(OutItem(0, name, size, { contentResolver.openInputStream(u) }, u))
         refreshQueue()
     }
 
@@ -165,7 +168,7 @@ class MainActivity : Activity() {
         val bytes = text.toByteArray(Charsets.UTF_8)
         val ts = System.currentTimeMillis().toString()
         val name = base + "-" + ts.substring(ts.length - 8) + ".txt"
-        queue.add(OutItem(1, name, bytes.size.toLong()) { ByteArrayInputStream(bytes) })
+        queue.add(OutItem(1, name, bytes.size.toLong(), { ByteArrayInputStream(bytes) }))
         refreshQueue()
         toast("已加入 " + name)
     }
@@ -176,13 +179,19 @@ class MainActivity : Activity() {
             return
         }
         var total = 0L
+        var unknown = 0
         val sb = StringBuilder()
         for (q in queue) {
-            total += q.size
+            if (q.size >= 0) total += q.size else unknown++
             if (sb.isNotEmpty()) sb.append("、")
             sb.append(q.name)
         }
-        tvFile.text = queue.size.toString() + " 项：" + sb + "\n共 " + fmt(total)
+        val totalText = when {
+            total == 0L && unknown > 0 -> "大小未知"
+            unknown > 0 -> fmt(total) + "（另有 " + unknown + " 项大小未知）"
+            else -> fmt(total)
+        }
+        tvFile.text = queue.size.toString() + " 项：" + sb + "\n共 " + totalText
     }
 
     private fun showTextDialog() {
@@ -231,19 +240,58 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun chooseMedia() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            AlertDialog.Builder(this)
+                .setTitle("选择媒体")
+                .setItems(arrayOf("图片 / 视频", "音频")) { _, which ->
+                    if (which == 0) pickImagesAndVideos() else pick(REQ_MEDIA, arrayOf("audio/*"))
+                }
+                .show()
+        } else {
+            pick(REQ_MEDIA, arrayOf("image/*", "video/*", "audio/*"))
+        }
+    }
+
+    private fun pickImagesAndVideos() {
+        try {
+            val i = Intent(MediaStore.ACTION_PICK_IMAGES)
+            i.type = "*/*"
+            i.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 100)
+            startActivityForResult(i, REQ_IMAGES)
+        } catch (e: Exception) {
+            log("系统照片选择器不可用：" + e.message)
+            pick(REQ_MEDIA, arrayOf("image/*", "video/*"))
+        }
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
-        if (requestCode != REQ_PICK && requestCode != REQ_MEDIA) return
+        if (requestCode != REQ_PICK && requestCode != REQ_MEDIA && requestCode != REQ_IMAGES) return
+        val uris = ArrayList<Uri>()
         val clip = data?.clipData
         if (clip != null && clip.itemCount > 0) {
             for (i in 0 until clip.itemCount) {
                 val u = clip.getItemAt(i).uri
-                if (u != null) addUri(u)
+                if (u != null) uris.add(u)
             }
         } else {
             val u = data?.data
-            if (u != null) addUri(u)
+            if (u != null) uris.add(u)
+        }
+        val seen = LinkedHashSet<String>()
+        var skipped = 0
+        for (u in uris) {
+            if (!seen.add(u.toString())) {
+                skipped++
+                continue
+            }
+            addUri(u)
+        }
+        if (skipped > 0) {
+            log("跳过 " + skipped + " 个重复选择；多张图片请改用 媒体 → 图片 / 视频")
+            toast("选择器重复返回同一项，已跳过")
         }
     }
 
@@ -351,6 +399,7 @@ class MainActivity : Activity() {
             }
         } catch (e: Exception) {
             log("接收失败：" + e.message)
+            toast("接收失败：" + (e.message ?: "未知错误"))
         }
     }
 
@@ -383,6 +432,9 @@ class MainActivity : Activity() {
                         tick = now
                         showProgress(written, total, t0)
                     }
+                }
+                if (left != 0L) {
+                    throw Exception("接收不完整，还差 " + left + " 字节")
                 }
                 bos.flush()
             }
@@ -420,34 +472,50 @@ class MainActivity : Activity() {
 
         btnSend.isEnabled = false
         log("发送 " + queue.size + " 项 → " + host + ":" + port)
+        val items = queue.toList()
         Thread {
             var ok = false
             try {
+                val sizes = LongArray(items.size)
+                var totalBytes = 0L
+                for ((index, item) in items.withIndex()) {
+                    if (item.kind == 0) showPreparing(index + 1, items.size, item.name)
+                    val actual = resolveActualSize(item)
+                    sizes[index] = actual
+                    totalBytes += actual
+                    if (item.size >= 0) {
+                        if (item.size != actual) {
+                            log("注意 " + item.name + "：系统标 " + fmt(item.size) + "，实际 " + fmt(actual))
+                        }
+                    } else {
+                        log("实际大小 " + item.name + "：" + fmt(actual))
+                    }
+                }
                 Socket().use { sock ->
                     sock.connect(InetSocketAddress(host, port), 6000)
                     sock.soTimeout = 30000
                     val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), 65536))
                     out.writeInt(MAGIC)
-                    out.writeInt(queue.size)
+                    out.writeInt(items.size)
                     val buf = ByteArray(65536)
-                    var totalBytes = 0L
-                    for (x in queue) totalBytes += x.size
                     val t0 = System.currentTimeMillis()
                     var sentAll = 0L
                     var tick = 0L
-                    for (item in queue) {
+                    for ((index, item) in items.withIndex()) {
+                        val actual = sizes[index]
                         out.writeByte(item.kind)
                         val nb = item.name.toByteArray(Charsets.UTF_8)
                         out.writeInt(nb.size)
                         out.write(nb)
-                        out.writeLong(item.size)
+                        out.writeLong(actual)
                         val ins = item.opener()
                         if (ins == null) throw Exception("打不开 " + item.name)
                         var sent = 0L
                         ins.use { input ->
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n < 0) break
+                            while (sent < actual) {
+                                val want = minOf(buf.size.toLong(), actual - sent).toInt()
+                                val n = input.read(buf, 0, want)
+                                if (n < 0) throw Exception(item.name + " 读取提前结束，还差 " + fmt(actual - sent))
                                 out.write(buf, 0, n)
                                 sent += n
                                 val now = System.currentTimeMillis()
@@ -456,13 +524,10 @@ class MainActivity : Activity() {
                                     showProgress(sentAll + sent, totalBytes, t0)
                                 }
                             }
-                            if (sent != item.size) {
-                                throw Exception(item.name + " 大小不符")
-                            }
                         }
                         out.flush()
                         sentAll += sent
-                        log("已发 " + item.name + "  " + fmt(item.size))
+                        log("已发 " + item.name + "  " + fmt(actual))
                     }
                     out.flush()
                 }
@@ -476,7 +541,7 @@ class MainActivity : Activity() {
                     btnSend.isEnabled = true
                     if (ok) {
                         toast("发送完成")
-                        queue.clear()
+                        queue.removeAll(items)
                         refreshQueue()
                     } else {
                         toast("发送失败")
@@ -486,9 +551,37 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    private fun resolveActualSize(item: OutItem): Long {
+        if (item.kind == 1) return item.size
+        val uri = item.uri
+        if (uri != null) {
+            var stat = -1L
+            try {
+                contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    stat = pfd.statSize
+                }
+            } catch (e: Exception) {
+                log("读取大小失败 " + item.name + "：" + e.message)
+            }
+            if (stat > 0) return stat
+        }
+        val ins = item.opener() ?: throw Exception("打不开 " + item.name)
+        ins.use { input ->
+            val buf = ByteArray(65536)
+            var count = 0L
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                count += n
+            }
+            return count
+        }
+    }
+
     // ---------- 工具 ----------
 
     private fun queryName(u: Uri): String {
+        var name = ""
         try {
             contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { c ->
@@ -496,13 +589,27 @@ class MainActivity : Activity() {
                         val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                         if (idx >= 0) {
                             val s = c.getString(idx)
-                            if (!s.isNullOrEmpty()) return s
+                            if (!s.isNullOrEmpty()) name = s
                         }
                     }
                 }
         } catch (e: Exception) {
         }
-        return "file.bin"
+        if (name.isEmpty()) name = "file"
+        if (!name.contains('.')) {
+            val mime = try {
+                contentResolver.getType(u)
+            } catch (e: Exception) {
+                null
+            }
+            val ext = mime?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+            if (!ext.isNullOrEmpty()) {
+                name += "." + ext
+            } else if (name == "file") {
+                name = "file.bin"
+            }
+        }
+        return name
     }
 
     private fun querySize(u: Uri): Long {
@@ -554,15 +661,26 @@ class MainActivity : Activity() {
         val speed = done * 1000L / dt
         ui {
             pbProgress.visibility = View.VISIBLE
+            pbProgress.isIndeterminate = false
             tvProgress.visibility = View.VISIBLE
             pbProgress.progress = if (total > 0) ((done * 1000L) / total).toInt().coerceIn(0, 1000) else 0
             tvProgress.text = fmt(done) + " / " + fmt(total) + "   " + fmt(speed) + "/s"
         }
     }
 
+    private fun showPreparing(index: Int, count: Int, name: String) {
+        ui {
+            pbProgress.visibility = View.VISIBLE
+            pbProgress.isIndeterminate = true
+            tvProgress.visibility = View.VISIBLE
+            tvProgress.text = "准备 " + index + "/" + count + "：" + name
+        }
+    }
+
     private fun hideProgress() {
         ui {
             pbProgress.visibility = View.GONE
+            pbProgress.isIndeterminate = false
             tvProgress.visibility = View.GONE
         }
     }
@@ -587,6 +705,7 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_PICK = 1001
         private const val REQ_MEDIA = 1002
+        private const val REQ_IMAGES = 1003
         private const val MAGIC = 0x4C465433
     }
 }
